@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prompt Library</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="container">
+      <h1>Prompt Library</h1>
+      <p class="subtitle">Save and organize the prompts you use most.</p>
+    </div>
+  </header>
+
+  <main class="container layout">
+    <section class="card form-card" aria-labelledby="form-heading">
+      <h2 id="form-heading">New prompt</h2>
+      <form id="prompt-form" novalidate>
+        <div class="field">
+          <label for="prompt-title">Title</label>
+          <input id="prompt-title" type="text" maxlength="120" placeholder="e.g. Summarize a research paper" required />
+        </div>
+        <div class="field">
+          <label for="prompt-content">Content</label>
+          <textarea id="prompt-content" rows="8" placeholder="Write your prompt here…" required></textarea>
+        </div>
+        <p id="form-error" class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary">Save prompt</button>
+      </form>
+    </section>
+
+    <section class="prompts-section" aria-labelledby="list-heading">
+      <div class="section-header">
+        <h2 id="list-heading">Saved prompts</h2>
+        <span id="prompt-count" class="count-badge">0</span>
+      </div>
+      <div id="empty-state" class="empty-state">
+        <p class="empty-title">No prompts yet</p>
+        <p>Add your first prompt using the form.</p>
+      </div>
+      <ul id="prompt-list" class="prompt-list"></ul>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>

@@ -1,2 +1,37 @@
 # prompt-library
-Application to keep your useful prompts organized with their attributes
+
+Application to keep your useful prompts organized. Built with plain HTML, CSS, and JavaScript — no build step or dependencies.
+
+## Features
+
+- Form with **title** and **content** fields to create a prompt
+- **Save Prompt** button that stores prompts in the browser's `localStorage`
+- Saved prompts displayed as cards showing the title and a short content preview (first few words)
+- **Delete** button on each card that removes the prompt from `localStorage` and updates the display
+- Clean, modern dark developer theme
+
+## Project structure
+
+```
+prompt-library/
+├── index.html   # Page structure: form and prompt list
+├── styles.css   # Dark developer-themed styling
+├── script.js    # Save, render, and delete logic using localStorage
+└── README.md
+```
+
+## Running the app
+
+### With VS Code Live Server
+
+1. Open the project folder in VS Code.
+2. Click **Go Live** in the status bar (or right-click `index.html` → **Open with Live Server**).
+3. The app opens in your browser, usually at `http://127.0.0.1:5500/`.
+
+### Without Live Server
+
+Open `index.html` directly in any modern browser.
+
+## Data storage
+
+Prompts are saved in `localStorage` under the key `prompts` as a JSON array of `{ id, title, content }` objects. Data stays in your browser on this device; clearing site data removes it.

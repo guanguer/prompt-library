@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Prompt Library</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="header">
+    <h1><span class="accent">&gt;_</span> prompt-library</h1>
+    <p class="subtitle">// save and organize your useful prompts</p>
+  </header>
+
+  <main class="container">
+    <section class="panel">
+      <h2 class="panel-title">new_prompt()</h2>
+      <form id="prompt-form" class="prompt-form">
+        <label for="prompt-title">title</label>
+        <input type="text" id="prompt-title" placeholder="e.g. Code reviewer" required>
+
+        <label for="prompt-content">content</label>
+        <textarea id="prompt-content" rows="6" placeholder="Write your prompt here..." required></textarea>
+
+        <button type="submit" class="btn btn-primary">Save Prompt</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <h2 class="panel-title">saved_prompts <span id="prompt-count" class="count">[0]</span></h2>
+      <div id="prompt-list" class="prompt-list"></div>
+      <p id="empty-state" class="empty-state">// no prompts saved yet</p>
+    </section>
+  </main>
+
+  <script src="script.js"></script>
+</body>
+</html>

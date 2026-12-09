@@ -37,13 +37,24 @@
     </section>
 
     <section class="panel">
-      <h2 class="panel-title">saved_prompts <span id="prompt-count" class="count">[0]</span></h2>
+      <div class="panel-header">
+        <h2 class="panel-title">saved_prompts <span id="prompt-count" class="count">[0]</span></h2>
+        <div class="toolbar">
+          <button type="button" id="export-btn" class="btn btn-small">Export</button>
+          <button type="button" id="import-btn" class="btn btn-small">Import</button>
+          <input type="file" id="import-file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+      <p id="transfer-status" class="transfer-status hidden" role="status" aria-live="polite"></p>
       <div id="prompt-list" class="prompt-list"></div>
       <p id="empty-state" class="empty-state">// no prompts saved yet</p>
     </section>
   </main>
 
+  <dialog id="transfer-dialog" class="dialog" aria-labelledby="transfer-dialog-title"></dialog>
+
   <script src="metadata.js"></script>
+  <script src="transfer.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

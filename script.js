@@ -440,4 +440,516 @@ form.addEventListener("submit", (event) => {
 
 form.addEventListener("input", () => showFormError(""));
 
+// --- Export / Import ---
+
+const BACKUP_KEY = "prompts_backup";
+const MAX_LISTED_ERRORS = 20;
+
+const exportBtn = document.getElementById("export-btn");
+const importBtn = document.getElementById("import-btn");
+const importFile = document.getElementById("import-file");
+const transferStatus = document.getElementById("transfer-status");
+const dialog = document.getElementById("transfer-dialog");
+
+let lastImport = null; // raw data the last import wrote, to warn before undo
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const kilobytes = (bytes) => Math.ceil(bytes / 1024).toLocaleString();
+
+function showStatus(message, type = "success", action = null) {
+  transferStatus.className = `transfer-status ${type}`;
+  transferStatus.replaceChildren(message);
+  if (action) {
+    transferStatus.append(
+      " ",
+      makeButton(action.label, "btn-small", action.label, action.onClick)
+    );
+  }
+}
+
+function clearStatus() {
+  transferStatus.className = "transfer-status hidden";
+  transferStatus.replaceChildren();
+}
+
+// Shows a modal dialog and resolves with the value of the button pressed,
+// or null when it is cancelled (Esc or a button with an empty value)
+function openDialog(title, body, actions) {
+  return new Promise((resolve) => {
+    const heading = el("h2", "dialog-title", title);
+    heading.id = "transfer-dialog-title";
+    const buttons = el("div", "dialog-actions");
+    actions.forEach(({ label, value = "", className = "" }) => {
+      const btn = el("button", `btn btn-small ${className}`, label);
+      btn.type = "button";
+      btn.addEventListener("click", () => dialog.close(value));
+      buttons.append(btn);
+    });
+    dialog.replaceChildren(heading, ...body, buttons);
+    dialog.returnValue = "";
+    dialog.addEventListener("close", () => resolve(dialog.returnValue || null), {
+      once: true,
+    });
+    dialog.showModal();
+  });
+}
+
+function errorList(details) {
+  const list = el("ul", "error-list");
+  details
+    .slice(0, MAX_LISTED_ERRORS)
+    .forEach((detail) => list.append(el("li", null, detail)));
+  if (details.length > MAX_LISTED_ERRORS) {
+    list.append(el("li", "muted", `…and ${details.length - MAX_LISTED_ERRORS} more`));
+  }
+  return list;
+}
+
+function describeStorageError(err) {
+  return err && err.name === "QuotaExceededError"
+    ? "browser storage is full"
+    : err.message;
+}
+
+// Unlike loadPrompts, fails loudly when stored data is corrupted instead of
+// treating it as an empty library
+function readStoredPrompts() {
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (raw === null) return [];
+  let prompts;
+  try {
+    prompts = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Stored prompts are corrupted (${err.message})`);
+  }
+  if (!Array.isArray(prompts)) throw new Error("Stored prompts are not a list");
+  return prompts;
+}
+
+// Step 3: export
+
+function downloadJSON(data, fileName) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const link = el("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+async function exportPrompts() {
+  clearStatus();
+  let prompts;
+  try {
+    prompts = readStoredPrompts();
+  } catch (err) {
+    showStatus(`Export failed: ${err.message}.`, "error");
+    return;
+  }
+  if (!prompts.length) {
+    showStatus("Nothing to export yet.", "error");
+    return;
+  }
+
+  const now = new Date();
+  const { data, problems } = buildExport(prompts, now);
+  if (problems.length) {
+    const choice = await openDialog(
+      "Data integrity problems",
+      [
+        el(
+          "p",
+          null,
+          `Found ${plural(problems.length, "problem")} in your saved prompts. ` +
+            "You can still export them as a backup, but the file won't import until they are fixed."
+        ),
+        errorList(problems),
+      ],
+      [
+        { label: "Cancel" },
+        { label: "Export anyway", value: "export", className: "btn-warning" },
+      ]
+    );
+    if (choice !== "export") return;
+  }
+
+  const fileName = exportFileName(now);
+  try {
+    downloadJSON(data, fileName);
+  } catch (err) {
+    showStatus(`Export failed: ${err.message}.`, "error");
+    return;
+  }
+  showStatus(`Exported ${plural(prompts.length, "prompt")} to ${fileName}.`);
+}
+
+// Step 4: import
+
+function summaryList(rows) {
+  const list = el("dl", "summary-list");
+  rows.forEach(([label, value]) =>
+    list.append(el("dt", null, label), el("dd", null, String(value)))
+  );
+  return list;
+}
+
+function promptSide(label, prompt) {
+  const side = el("div", "conflict-side");
+  side.append(
+    el("div", "conflict-label", label),
+    summaryList([
+      ["title", prompt.title],
+      ["model", prompt.metadata?.model ?? "unknown"],
+      [
+        "updated",
+        prompt.metadata?.updatedAt ? formatDate(prompt.metadata.updatedAt) : "unknown",
+      ],
+      ["rating", `${prompt.rating}/${MAX_RATING}`],
+      ["notes", prompt.notes.length],
+    ]),
+    el("p", "conflict-preview", getPreview(prompt.content))
+  );
+  return side;
+}
+
+const CHOICES = [
+  ["keep", "Keep mine"],
+  ["imported", "Use imported"],
+  ["both", "Keep both"],
+];
+
+// Asks how to resolve each id clash; resolves with { id: choice } or null
+async function resolveConflicts(conflicts) {
+  const rows = conflicts.map((conflict, i) => {
+    const row = el("fieldset", "conflict-row");
+    row.append(el("legend", null, conflict.existing.title));
+
+    const sides = el("div", "conflict-sides");
+    sides.append(
+      promptSide("mine", conflict.existing),
+      promptSide("imported", conflict.imported)
+    );
+
+    const options = el("div", "conflict-options");
+    const preferred = newerSide(conflict);
+    const sameDate =
+      conflict.existing.metadata?.updatedAt === conflict.imported.metadata?.updatedAt;
+    CHOICES.forEach(([value, label]) => {
+      const option = el("label", "conflict-option");
+      const radio = el("input");
+      radio.type = "radio";
+      radio.name = `conflict-${i}`;
+      radio.value = value;
+      radio.checked = value === preferred;
+      option.append(radio, ` ${label}`);
+      if (value === preferred && !sameDate) {
+        option.append(el("span", "hint", " (newer)"));
+      }
+      options.append(option);
+    });
+
+    row.append(sides, options);
+    return row;
+  });
+
+  const bulk = el("div", "bulk-actions");
+  bulk.append(el("span", "hint", "apply to all: "));
+  CHOICES.forEach(([value, label]) =>
+    bulk.append(
+      makeButton(label, "btn-small", `${label} for all conflicts`, () =>
+        rows.forEach((row) => {
+          row.querySelector(`input[value="${value}"]`).checked = true;
+        })
+      )
+    )
+  );
+
+  const list = el("div", "conflict-list");
+  list.append(...rows);
+
+  const choice = await openDialog(
+    `Resolve ${plural(conflicts.length, "conflict")}`,
+    [
+      el(
+        "p",
+        null,
+        "These prompts exist in both your library and the file with different content. " +
+          "The newer version is selected by default (yours, if both have the same date)."
+      ),
+      bulk,
+      list,
+    ],
+    [
+      { label: "Cancel" },
+      { label: "Apply", value: "apply", className: "btn-save" },
+    ]
+  );
+  if (choice !== "apply") return null;
+
+  const resolutions = {};
+  conflicts.forEach((conflict, i) => {
+    resolutions[conflict.imported.id] = rows[i].querySelector(
+      "input:checked"
+    ).value;
+  });
+  return resolutions;
+}
+
+async function showImportError(err, fileName) {
+  const details = err instanceof ImportError ? err.details : [err.message];
+  await openDialog(
+    "Import failed",
+    [
+      el("p", null, `${fileName}: ${err.message}`),
+      errorList(details),
+      el("p", "hint", "// your saved prompts were not changed"),
+    ],
+    [{ label: "Close", className: "btn-save" }]
+  );
+}
+
+async function importFromFile(file) {
+  clearStatus();
+  if (file.size > MAX_IMPORT_BYTES) {
+    await showImportError(
+      new ImportError("The file is too large.", [
+        `${kilobytes(file.size)} KB, the limit is ${kilobytes(MAX_IMPORT_BYTES)} KB`,
+      ]),
+      file.name
+    );
+    return;
+  }
+
+  let data;
+  try {
+    data = parseImport(await file.text());
+  } catch (err) {
+    await showImportError(err, file.name);
+    return;
+  }
+
+  // Corrupted stored data can only be replaced; the backup still keeps it
+  let existing = [];
+  let storageError = null;
+  try {
+    existing = readStoredPrompts().map(normalizePrompt);
+  } catch (err) {
+    storageError = err;
+  }
+
+  const { conflicts, identical, fresh } = findConflicts(existing, data.prompts);
+  const stats = computeStats(data.prompts);
+  const body = [
+    summaryList([
+      ["file", file.name],
+      ["exported", data.exportedAt ? formatDate(data.exportedAt) : "unknown"],
+      ["prompts", data.prompts.length],
+      ["average rating", stats.averageRating ?? "none rated"],
+      ["most used model", stats.mostUsedModel ?? "none"],
+      ["new", fresh.length],
+      ["conflicts (same id)", conflicts.length],
+      ["already in library", identical.length],
+    ]),
+  ];
+
+  let actions;
+  if (storageError) {
+    body.push(
+      el(
+        "p",
+        "form-error",
+        `${storageError.message}. You can only replace them; a backup of the current data is kept.`
+      )
+    );
+    actions = [
+      { label: "Cancel" },
+      { label: "Replace all", value: "replace", className: "btn-warning" },
+    ];
+  } else if (!existing.length) {
+    actions = [
+      { label: "Cancel" },
+      { label: "Import", value: "merge", className: "btn-save" },
+    ];
+  } else {
+    body.push(
+      el(
+        "p",
+        "hint",
+        "// merge keeps your prompts and adds the file's; replace swaps your library for the file"
+      )
+    );
+    actions = [
+      { label: "Cancel" },
+      { label: "Replace all", value: "replace", className: "btn-warning" },
+      { label: "Merge", value: "merge", className: "btn-save" },
+    ];
+  }
+
+  const mode = await openDialog("Import prompts", body, actions);
+  if (!mode) return;
+
+  if (mode === "replace") {
+    if (existing.length || storageError) {
+      const confirmed = await openDialog(
+        "Replace your library?",
+        [
+          el(
+            "p",
+            null,
+            storageError
+              ? "This overwrites your current (corrupted) data."
+              : `This removes your ${plural(existing.length, "current prompt")} and loads ${plural(data.prompts.length, "prompt")} from the file.`
+          ),
+          el("p", "hint", "// a backup is kept so you can undo"),
+        ],
+        [
+          { label: "Cancel" },
+          { label: "Replace", value: "replace", className: "btn-warning" },
+        ]
+      );
+      if (!confirmed) return;
+    }
+    applyImport(
+      data.prompts,
+      `Replaced your library with ${plural(data.prompts.length, "prompt")} from ${file.name}.`
+    );
+    return;
+  }
+
+  let resolutions = {};
+  if (conflicts.length) {
+    resolutions = await resolveConflicts(conflicts);
+    if (!resolutions) {
+      showStatus("Import cancelled. Nothing was changed.", "error");
+      return;
+    }
+  }
+  const { prompts, counts } = mergePrompts(existing, data.prompts, resolutions);
+  const parts = [`${counts.added} added`];
+  if (counts.replaced) parts.push(`${counts.replaced} replaced`);
+  if (counts.keptBoth) parts.push(`${counts.keptBoth} kept both`);
+  if (counts.kept) parts.push(`${counts.kept} kept mine`);
+  if (counts.identical) parts.push(`${counts.identical} already present`);
+  applyImport(prompts, `Imported from ${file.name}: ${parts.join(", ")}.`);
+}
+
+// Step 5: backup, verify, roll back
+
+function restoreRaw(raw) {
+  if (raw === null) localStorage.removeItem(STORAGE_KEY);
+  else localStorage.setItem(STORAGE_KEY, raw);
+}
+
+// Save, then read back to make sure storage holds exactly what was written
+function writeAndVerify(prompts) {
+  savePrompts(prompts);
+  const stored = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  if (
+    !Array.isArray(stored) ||
+    stored.length !== prompts.length ||
+    stored.some((p, i) => p.id !== prompts[i].id)
+  ) {
+    throw new Error("saved data did not match the imported data");
+  }
+}
+
+function resetEditState() {
+  editing = null;
+  Object.keys(noteDrafts).forEach((id) => delete noteDrafts[id]);
+}
+
+function applyImport(prompts, message) {
+  const previous = localStorage.getItem(STORAGE_KEY);
+  try {
+    localStorage.setItem(
+      BACKUP_KEY,
+      JSON.stringify({ savedAt: new Date().toISOString(), data: previous })
+    );
+  } catch (err) {
+    showStatus(
+      `Import cancelled: could not back up your current prompts first (${describeStorageError(err)}). Nothing was changed.`,
+      "error"
+    );
+    return;
+  }
+
+  try {
+    writeAndVerify(prompts);
+  } catch (err) {
+    let detail = "Your prompts are unchanged.";
+    try {
+      restoreRaw(previous);
+    } catch {
+      detail = `Rollback also failed; your previous data is saved under the "${BACKUP_KEY}" key.`;
+    }
+    renderPrompts();
+    const needed = new Blob([JSON.stringify(prompts)]).size;
+    showStatus(
+      `Import failed and was rolled back: ${describeStorageError(err)} (the import needs about ${kilobytes(needed)} KB). ${detail}`,
+      "error"
+    );
+    return;
+  }
+
+  lastImport = localStorage.getItem(STORAGE_KEY);
+  resetEditState();
+  renderPrompts();
+  showStatus(message, "success", { label: "Undo", onClick: undoImport });
+}
+
+async function undoImport() {
+  let backup;
+  try {
+    backup = JSON.parse(localStorage.getItem(BACKUP_KEY));
+    if (!backup || !("data" in backup)) throw new Error("no backup found");
+  } catch (err) {
+    showStatus(`Undo failed: ${err.message}.`, "error");
+    return;
+  }
+
+  if (localStorage.getItem(STORAGE_KEY) !== lastImport) {
+    const confirmed = await openDialog(
+      "Undo import?",
+      [el("p", null, "You've changed prompts since the import. Undoing also discards those changes.")],
+      [
+        { label: "Cancel" },
+        { label: "Undo anyway", value: "undo", className: "btn-warning" },
+      ]
+    );
+    if (!confirmed) return;
+  }
+
+  try {
+    restoreRaw(backup.data);
+    localStorage.removeItem(BACKUP_KEY);
+  } catch (err) {
+    showStatus(`Undo failed: ${describeStorageError(err)}.`, "error");
+    return;
+  }
+  lastImport = null;
+  resetEditState();
+  renderPrompts();
+  showStatus("Import undone. Your previous prompts are back.");
+}
+
+exportBtn.addEventListener("click", exportPrompts);
+importBtn.addEventListener("click", () => importFile.click());
+importFile.addEventListener("change", () => {
+  const file = importFile.files[0];
+  importFile.value = ""; // so choosing the same file again still fires change
+  if (file) importFromFile(file);
+});
+
 renderPrompts();

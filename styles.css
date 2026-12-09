@@ -195,3 +195,48 @@ body {
 .hidden {
   display: none;
 }
+
+.rating {
+  display: flex;
+  gap: 2px;
+}
+
+.star {
+  background: none;
+  border: none;
+  padding: 0 2px;
+  font-size: 1.15rem;
+  line-height: 1;
+  color: var(--muted);
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.1s;
+}
+
+.star.filled {
+  color: var(--accent);
+}
+
+/* Hover preview: light up stars up to the hovered one */
+.rating:hover .star {
+  color: var(--accent-hover);
+}
+
+.rating .star:hover ~ .star {
+  color: var(--muted);
+}
+
+.star:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.star.pop {
+  animation: star-pop 0.25s ease-out;
+}
+
+@keyframes star-pop {
+  50% {
+    transform: scale(1.4);
+  }
+}

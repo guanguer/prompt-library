@@ -7,6 +7,7 @@ Application to keep your useful prompts organized. Built with plain HTML, CSS, a
 - Form with **title** and **content** fields to create a prompt
 - **Save Prompt** button that stores prompts in the browser's `localStorage`
 - Saved prompts displayed as cards showing the title and a short content preview (first few words)
+- **5-star rating** on each card to rate prompt effectiveness: click a star to rate, click the same star again to clear. Hovering previews the rating, and the stars work with the keyboard (Tab, then Enter/Space). The rating is saved with the prompt
 - **Delete** button on each card that removes the prompt from `localStorage` and updates the display
 - Clean, modern dark developer theme
 
@@ -15,8 +16,8 @@ Application to keep your useful prompts organized. Built with plain HTML, CSS, a
 ```
 prompt-library/
 ├── index.html   # Page structure: form and prompt list
-├── styles.css   # Dark developer-themed styling
-├── script.js    # Save, render, and delete logic using localStorage
+├── styles.css   # Dark developer-themed styling, including the star rating
+├── script.js    # Save, render, rate, and delete logic using localStorage
 └── README.md
 ```
 
@@ -34,4 +35,4 @@ Open `index.html` directly in any modern browser.
 
 ## Data storage
 
-Prompts are saved in `localStorage` under the key `prompts` as a JSON array of `{ id, title, content }` objects. Data stays in your browser on this device; clearing site data removes it.
+Prompts are saved in `localStorage` under the key `prompts` as a JSON array of `{ id, title, content, rating }` objects. `rating` is an integer from 0 to 5, where 0 means unrated; prompts saved before the rating feature have no `rating` field and show as unrated. Data stays in your browser on this device; clearing site data removes it.

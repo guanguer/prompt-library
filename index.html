@@ -19,8 +19,18 @@
         <label for="prompt-title">title</label>
         <input type="text" id="prompt-title" placeholder="e.g. Code reviewer" required>
 
+        <label for="prompt-model">model</label>
+        <input type="text" id="prompt-model" placeholder="e.g. claude-opus-5-5" maxlength="100" required>
+
         <label for="prompt-content">content</label>
         <textarea id="prompt-content" rows="6" placeholder="Write your prompt here..." required></textarea>
+
+        <label class="checkbox-row" for="prompt-is-code">
+          <input type="checkbox" id="prompt-is-code">
+          contains code <span class="hint">// token estimate x1.3</span>
+        </label>
+
+        <p id="form-error" class="form-error hidden" role="alert"></p>
 
         <button type="submit" class="btn btn-primary">Save Prompt</button>
       </form>
@@ -33,6 +43,7 @@
     </section>
   </main>
 
+  <script src="metadata.js"></script>
   <script src="script.js"></script>
 </body>
 </html>

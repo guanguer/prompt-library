@@ -4,16 +4,58 @@ const MAX_RATING = 5;
 
 const form = document.getElementById("prompt-form");
 const titleInput = document.getElementById("prompt-title");
+const modelInput = document.getElementById("prompt-model");
 const contentInput = document.getElementById("prompt-content");
+const isCodeInput = document.getElementById("prompt-is-code");
+const formError = document.getElementById("form-error");
 const promptList = document.getElementById("prompt-list");
 const emptyState = document.getElementById("empty-state");
 const promptCount = document.getElementById("prompt-count");
 
+// Metadata for prompts saved before the metadata feature. Their ids are
+// Date.now() strings, so the id gives the creation time.
+function legacyMetadata(prompt) {
+  const fromId = new Date(Number(prompt.id));
+  const createdAt = Number.isNaN(fromId.getTime())
+    ? new Date().toISOString()
+    : fromId.toISOString();
+  return {
+    model: "unknown",
+    createdAt,
+    updatedAt: createdAt,
+    tokenEstimate: estimateTokens(String(prompt.content ?? "")),
+  };
+}
+
 function loadPrompts() {
+  let prompts;
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
+    prompts = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
   } catch {
     return [];
+  }
+
+  let backfilled = false;
+  prompts.forEach((prompt) => {
+    if (prompt.metadata) return;
+    try {
+      prompt.metadata = legacyMetadata(prompt);
+      backfilled = true;
+    } catch (err) {
+      console.error(`Could not create metadata for prompt ${prompt.id}:`, err);
+    }
+  });
+  if (backfilled) savePrompts(prompts);
+  return prompts;
+}
+
+// Bump updatedAt after a change; a failure keeps the old metadata so the
+// change itself still goes through
+function touchPrompt(prompt) {
+  try {
+    prompt.metadata = updateTimestamps(prompt.metadata);
+  } catch (err) {
+    console.error(`Could not update timestamps for prompt ${prompt.id}:`, err);
   }
 }
 
@@ -36,6 +78,7 @@ function setRating(promptId, value) {
   if (!prompt) return;
 
   prompt.rating = prompt.rating === value ? 0 : value;
+  touchPrompt(prompt);
   savePrompts(prompts);
   lastRated = { id: promptId, value };
   renderPrompts();
@@ -91,6 +134,7 @@ function changeNotes(promptId, fn) {
   if (!prompt) return false;
   prompt.notes = prompt.notes ?? [];
   fn(prompt.notes);
+  touchPrompt(prompt);
   savePrompts(prompts);
   return true;
 }
@@ -253,11 +297,71 @@ function createNotes(prompt) {
   return section;
 }
 
+// --- Metadata ---
+
+function createTime(label, iso) {
+  const span = document.createElement("span");
+  span.textContent = `${label} `;
+  const time = document.createElement("time");
+  time.dateTime = iso;
+  time.title = iso;
+  time.textContent = formatDate(iso);
+  span.appendChild(time);
+  return span;
+}
+
+function createMetadata(prompt) {
+  const box = document.createElement("div");
+  box.className = "metadata";
+
+  try {
+    const meta = validateMetadata(prompt.metadata);
+
+    const model = document.createElement("span");
+    model.className = "model-badge";
+    model.textContent = meta.model;
+    model.title = "Model";
+
+    const times = document.createElement("div");
+    times.className = "metadata-times";
+    times.appendChild(createTime("created", meta.createdAt));
+    if (meta.updatedAt !== meta.createdAt) {
+      times.appendChild(createTime("updated", meta.updatedAt));
+    }
+
+    const { min, max, confidence } = meta.tokenEstimate;
+    const tokens = document.createElement("div");
+    tokens.className = "metadata-tokens";
+    tokens.textContent =
+      min === max ? `~${max} tokens ` : `~${min}–${max} tokens `;
+    const pill = document.createElement("span");
+    pill.className = `confidence confidence-${confidence}`;
+    pill.textContent = `${confidence} confidence`;
+    tokens.appendChild(pill);
+
+    box.append(model, times, tokens);
+  } catch (err) {
+    console.error(`Invalid metadata on prompt ${prompt.id}:`, err);
+    box.classList.add("metadata-error");
+    box.textContent = "// metadata unavailable";
+    box.title = err.message;
+  }
+  return box;
+}
+
+function createdTime(prompt) {
+  const time = Date.parse(prompt.metadata?.createdAt);
+  return Number.isNaN(time) ? 0 : time;
+}
+
 function renderPrompts() {
   const prompts = loadPrompts();
   promptList.innerHTML = "";
 
-  prompts.forEach((prompt) => {
+  // Newest first by createdAt
+  const sorted = [...prompts].sort((a, b) => createdTime(b) - createdTime(a));
+
+  sorted.forEach((prompt) => {
     const card = document.createElement("article");
     card.className = "prompt-card";
     card.dataset.id = prompt.id;
@@ -273,7 +377,14 @@ function renderPrompts() {
     deleteBtn.textContent = "Delete";
     deleteBtn.addEventListener("click", () => deletePrompt(prompt.id));
 
-    card.append(title, createRating(prompt), preview, createNotes(prompt), deleteBtn);
+    card.append(
+      title,
+      createRating(prompt),
+      createMetadata(prompt),
+      preview,
+      createNotes(prompt),
+      deleteBtn
+    );
     promptList.appendChild(card);
   });
 
@@ -281,11 +392,25 @@ function renderPrompts() {
   emptyState.classList.toggle("hidden", prompts.length > 0);
 }
 
-function addPrompt(title, content) {
+// Throws if the model name or content is invalid; nothing is saved then
+function addPrompt(title, content, model, isCode) {
+  const metadata = trackModel(model, content, isCode);
   const prompts = loadPrompts();
-  prompts.unshift({ id: Date.now().toString(), title, content, rating: 0, notes: [] });
+  prompts.unshift({
+    id: Date.now().toString(),
+    title,
+    content,
+    rating: 0,
+    notes: [],
+    metadata,
+  });
   savePrompts(prompts);
   renderPrompts();
+}
+
+function showFormError(message) {
+  formError.textContent = message;
+  formError.classList.toggle("hidden", !message);
 }
 
 function deletePrompt(id) {
@@ -301,9 +426,18 @@ form.addEventListener("submit", (event) => {
   const content = contentInput.value.trim();
   if (!title || !content) return;
 
-  addPrompt(title, content);
+  try {
+    addPrompt(title, content, modelInput.value, isCodeInput.checked);
+  } catch (err) {
+    showFormError(err.message);
+    modelInput.focus();
+    return;
+  }
+  showFormError("");
   form.reset();
   titleInput.focus();
 });
+
+form.addEventListener("input", () => showFormError(""));
 
 renderPrompts();
